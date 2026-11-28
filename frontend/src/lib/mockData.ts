@@ -58,6 +58,8 @@ export interface MockCase {
   candidates: MockCandidate[];
   notes?: string;
   clipId?: string;
+  runId?: number;
+  servedFromDemoPack?: boolean;
 }
 
 export interface MockAuditEntry {

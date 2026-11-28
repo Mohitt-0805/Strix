@@ -1,17 +1,84 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MockAuditEntry } from '@/lib/mockData';
-import { api } from '@/lib/api';
+import { api, DEMO_MODE, extractApiError } from '@/lib/api';
+import { AuditEntry, AuditVerifyResponse, User } from '@/types/forensic';
 
 interface AuditTrailViewProps {
   auditLogs: MockAuditEntry[];
+  user: User;
+  onAuditTotalChange?: (total: number) => void;
 }
 
-export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => {
+export const AuditTrailView: React.FC<AuditTrailViewProps> = ({
+  auditLogs,
+  user,
+  onAuditTotalChange,
+}) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [actionFilter, setActionFilter] = useState('all');
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
 
-  const filteredLogs = auditLogs.filter((entry) => {
+  const [backendEntries, setBackendEntries] = useState<AuditEntry[]>([]);
+  const [backendTotal, setBackendTotal] = useState<number>(0);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [verifyResult, setVerifyResult] = useState<AuditVerifyResponse | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  const isAdmin = user.role === 'admin';
+
+  const loadAuditData = async () => {
+    if (DEMO_MODE) return;
+    setIsLoading(true);
+    setAuditError(null);
+    setVerifyError(null);
+    setVerifyResult(null);
+
+    try {
+      const listResp = await api.getAuditLogs({ limit: 100, offset: 0 });
+      setBackendEntries(listResp.items);
+      setBackendTotal(listResp.total);
+      onAuditTotalChange?.(listResp.total);
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setBackendEntries([]);
+      setBackendTotal(0);
+      setAuditError(
+        parsed.status === 403
+          ? 'Admin role is required to query the full server audit trail (GET /audit).'
+          : `[${parsed.code}] ${parsed.detail}`
+      );
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      const verify = await api.verifyAuditChain();
+      setVerifyResult(verify);
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setVerifyError(`[${parsed.code}] ${parsed.detail}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAuditData();
+  }, [user.id, user.role]);
+
+  const rows: MockAuditEntry[] = DEMO_MODE
+    ? auditLogs
+    : backendEntries.map((item) => ({
+        timestamp: (item.ts_utc || '').replace('T', ' ').replace('Z', ' UTC').slice(0, 23),
+        investigator: item.username || (item.user_id ? `user#${item.user_id}` : 'system'),
+        action: item.action,
+        refId: item.target_id ? `${item.target_type || 'item'}:${item.target_id}` : item.target_type || '-',
+        details: item.details && Object.keys(item.details).length > 0 ? JSON.stringify(item.details) : '-',
+        hash: item.entry_hash,
+      }));
+
+  const filteredLogs = rows.filter((entry) => {
     const q = searchTerm.toLowerCase();
     const matchesSearch =
       entry.investigator.toLowerCase().includes(q) ||
@@ -30,37 +97,35 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
   };
 
   const handleExportCsv = async () => {
-    const csvData = await api.exportAuditCsv();
-    const blob = new Blob([csvData], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `strix_audit_log_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    try {
+      const csvData = await api.exportAuditCsv();
+      const blob = new Blob([csvData], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `strix_audit_log_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setAuditError(`[${parsed.code}] ${parsed.detail}`);
+    }
   };
 
   const getActionBadge = (action: string) => {
-    switch (action.toLowerCase()) {
-      case 'dossier export':
-        return 'bg-steel-tint text-steel border-steel-border';
-      case 'frame override':
-      case 'frame enhanced':
-        return 'bg-purple-50 text-purple-700 border-purple-200';
-      case 'flag':
-      case 'flag escalation':
-        return 'bg-status-crimsonBg text-status-crimson border-status-crimsonBorder';
-      case 'ingestion':
-      case 'frames extracted':
-        return 'bg-status-emeraldBg text-status-emerald border-status-emeraldBorder';
-      case 'session_auth':
-        return 'bg-blue-50 text-blue-700 border-blue-200';
-      default:
-        return 'bg-slate-100 text-slate-700 border-slate-200';
-    }
+    const lower = action.toLowerCase();
+    if (lower.includes('export') || lower.includes('evidence')) return 'bg-steel-tint text-steel border-steel-border';
+    if (lower.includes('enhance') || lower.includes('select')) return 'bg-purple-50 text-purple-700 border-purple-200';
+    if (lower.includes('fail') || lower.includes('flag'))
+      return 'bg-status-crimsonBg text-status-crimson border-status-crimsonBorder';
+    if (lower.includes('upload') || lower.includes('ingest') || lower.includes('login'))
+      return 'bg-status-emeraldBg text-status-emerald border-status-emeraldBorder';
+    return 'bg-slate-100 text-slate-700 border-slate-200';
   };
+
+  const chainVerified = DEMO_MODE || Boolean(verifyResult && verifyResult.ok);
 
   return (
     <section id="view-audit" className="space-y-4 max-w-[1440px] mx-auto">
@@ -68,13 +133,28 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
         <div>
           <h1 className="text-xl font-semibold text-slate-900 tracking-tight">Chain-of-Custody &amp; Audit Trail</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Immutable compliance ledger recording every case save, inspection, frame override, flag, ingestion, and dossier export.
+            {DEMO_MODE
+              ? 'Demo audit ledger.'
+              : `Server hash-chained audit ledger (${backendTotal} total records). Admin access required for full ledger & CSV export.`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!DEMO_MODE && (
+            <button
+              type="button"
+              onClick={() => void loadAuditData()}
+              disabled={isLoading}
+              className="px-3 py-1.5 text-xs font-semibold bg-white border border-hairline hover:bg-slate-50 text-slate-700 rounded"
+            >
+              {isLoading ? 'Loading...' : 'Refresh'}
+            </button>
+          )}
           <button
+            type="button"
             onClick={handleExportCsv}
-            className="px-3 py-1.5 text-xs font-semibold bg-white border border-hairline hover:bg-slate-50 text-slate-700 rounded flex items-center gap-1.5 transition-colors shadow-sm"
+            disabled={!DEMO_MODE && !isAdmin}
+            title={!DEMO_MODE && !isAdmin ? 'Admin role required for audit CSV export' : 'Export Audit CSV'}
+            className="px-3 py-1.5 text-xs font-semibold bg-white border border-hairline hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 rounded flex items-center gap-1.5 transition-colors shadow-sm"
           >
             <svg className="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -83,12 +163,31 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
             </svg>
             Export Audit CSV
           </button>
-          <span className="inline-flex items-center gap-2 font-mono text-[11px] font-medium bg-white border border-hairline rounded px-3 py-1.5 text-status-emerald self-start sm:self-auto">
-            <span className="w-2 h-2 rounded-full bg-status-emerald"></span>
-            SHA-256 INTEGRITY VERIFIED
-          </span>
+
+          {chainVerified ? (
+            <span className="inline-flex items-center gap-2 font-mono text-[11px] font-medium bg-white border border-hairline rounded px-3 py-1.5 text-status-emerald">
+              <span className="w-2 h-2 rounded-full bg-status-emerald"></span>
+              {verifyResult
+                ? `SHA-256 CHAIN VERIFIED (${verifyResult.checked_count} entries)`
+                : 'SHA-256 INTEGRITY VERIFIED (DEMO)'}
+            </span>
+          ) : verifyResult && !verifyResult.ok ? (
+            <span className="inline-flex items-center gap-2 font-mono text-[11px] font-semibold bg-red-50 border border-red-300 rounded px-3 py-1.5 text-red-800">
+              CHAIN MISMATCH at #{verifyResult.first_bad_id}: {verifyResult.reason}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-2 font-mono text-[11px] font-medium bg-amber-50 border border-amber-300 rounded px-3 py-1.5 text-amber-900">
+              {verifyError || auditError ? 'VERIFICATION UNAVAILABLE' : 'NOT YET VERIFIED'}
+            </span>
+          )}
         </div>
       </div>
+
+      {(auditError || verifyError) && (
+        <div className="bg-red-50 border border-red-300 text-red-900 rounded-md p-3 text-xs font-mono">
+          {auditError || verifyError}
+        </div>
+      )}
 
       {/* Audit Filters */}
       <div className="bg-white border border-hairline rounded-md p-3.5 flex flex-wrap items-center gap-3">
@@ -107,18 +206,13 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
           className="px-3 py-1.5 text-xs bg-white border border-hairline rounded text-slate-700 focus:outline-none focus:border-steel"
         >
           <option value="all">Action: All Events</option>
-          <option value="SESSION_AUTH">SESSION_AUTH</option>
-          <option value="SESSION_END">SESSION_END</option>
-          <option value="Save Case">Save Case</option>
-          <option value="Inspection">Inspection</option>
-          <option value="Frame Override">Frame Override</option>
-          <option value="Frame Enhanced">Frame Enhanced</option>
-          <option value="Frame Search">Frame Search</option>
-          <option value="Frames Extracted">Frames Extracted</option>
-          <option value="Flag">Flag</option>
-          <option value="Ingestion">Ingestion</option>
-          <option value="Dossier Export">Dossier Export</option>
-          <option value="Status Update">Status Update</option>
+          <option value="login_success">login_success</option>
+          <option value="upload">upload</option>
+          <option value="frames_selected">frames_selected</option>
+          <option value="frame_enhanced">frame_enhanced</option>
+          <option value="search">search</option>
+          <option value="download_evidence">download_evidence</option>
+          <option value="download_video">download_video</option>
         </select>
       </div>
 
@@ -128,12 +222,12 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-canvas border-b border-hairline text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                <th className="py-2.5 px-4 whitespace-nowrap">Timestamp (IST)</th>
+                <th className="py-2.5 px-4 whitespace-nowrap">Timestamp</th>
                 <th className="py-2.5 px-4">Investigator</th>
                 <th className="py-2.5 px-4">Action</th>
-                <th className="py-2.5 px-4">Case / TXN ID</th>
+                <th className="py-2.5 px-4">Target / Ref</th>
                 <th className="py-2.5 px-4">Details</th>
-                <th className="py-2.5 px-4">SHA-256 Evidence Digest</th>
+                <th className="py-2.5 px-4">Entry SHA-256 Digest</th>
               </tr>
             </thead>
             <tbody id="auditTableBody" className="divide-y divide-hairline text-xs font-mono">
@@ -147,7 +241,7 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
                     </span>
                   </td>
                   <td className="py-2.5 px-4 text-steel font-semibold">{entry.refId}</td>
-                  <td className="py-2.5 px-4 font-sans text-slate-700 max-w-[320px]">{entry.details}</td>
+                  <td className="py-2.5 px-4 font-sans text-slate-700 max-w-[320px] break-words">{entry.details}</td>
                   <td className="py-2.5 px-4">
                     <div className="flex items-center gap-1.5 text-slate-500">
                       <span className="truncate max-w-[120px]" title={entry.hash}>
@@ -174,7 +268,7 @@ export const AuditTrailView: React.FC<AuditTrailViewProps> = ({ auditLogs }) => 
               {filteredLogs.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-slate-400 font-mono text-xs">
-                    No audit records match the current filter.
+                    {auditError ? 'Audit records unavailable.' : 'No audit records match the current filter.'}
                   </td>
                 </tr>
               )}

@@ -1,6 +1,7 @@
 """Clip upload, metadata inspection, editing, and Range-capable video endpoints."""
 
 import hashlib
+import json
 import shutil
 import uuid
 from datetime import datetime
@@ -58,6 +59,21 @@ def _parse_optional_datetime(raw: str | None, display_tz: str) -> datetime | Non
     return _normalize_local_datetime(parsed, display_tz)
 
 
+def _parse_optional_zone_polygon(raw: str | None) -> list[list[float]] | None:
+    """Parse an optional JSON-encoded normalized polygon and validate its points."""
+    if raw is None or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise AppError(
+            status_code=422,
+            code="ZONE_INVALID",
+            detail="zone_polygon_norm must be valid JSON.",
+        ) from exc
+    return validate_zone_polygon_norm(parsed)
+
+
 def clip_to_out(clip: Clip, user_id: int, settings: Settings) -> ClipOut:
     """Serialize a Clip ORM row with a signed video_url for the requesting user."""
     video_url = make_signed_file_url(clip.stored_path, user_id, settings)
@@ -96,6 +112,7 @@ async def upload_clip(
     file: UploadFile = File(...),
     atm_id: str | None = Form(None),
     clip_start_time: str | None = Form(None),
+    zone_polygon_norm: str | None = Form(None),
     notes: str | None = Form(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -115,6 +132,7 @@ async def upload_clip(
         )
 
     parsed_start = _parse_optional_datetime(clip_start_time, settings.display_tz)
+    parsed_polygon = _parse_optional_zone_polygon(zone_polygon_norm)
 
     clip_id = str(uuid.uuid4())
     data_root = settings.resolved_data_dir
@@ -190,7 +208,7 @@ async def upload_clip(
         clip_start_time=final_start,
         clip_start_source=start_source,
         atm_id=atm_id.strip() if atm_id and atm_id.strip() else None,
-        zone_polygon_norm=None,
+        zone_polygon_norm=parsed_polygon,
         notes=notes.strip() if notes and notes.strip() else None,
         uploaded_by=current_user.id,
     )

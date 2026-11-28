@@ -1,16 +1,19 @@
 import React, { useState } from 'react';
-import { User } from '@/types/forensic';
+import { RunResultOut, User } from '@/types/forensic';
 import { MockCase } from '@/lib/mockData';
+import { DEMO_MODE } from '@/lib/api';
 
 interface AppShellProps {
   user: User;
   currentView: string;
   onNavigate: (view: string) => void;
-  activeCase: MockCase;
+  activeCase: MockCase | null;
+  activeRunResult?: RunResultOut | null;
   txnCount: number;
   auditCount: number;
   onSignOut: () => void;
   onSaveCase: () => void;
+  isSavingEvidence?: boolean;
   onRunFullDemo: () => void;
   children: React.ReactNode;
 }
@@ -20,10 +23,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   currentView,
   onNavigate,
   activeCase,
+  activeRunResult = null,
   txnCount,
   auditCount,
   onSignOut,
   onSaveCase,
+  isSavingEvidence = false,
   onRunFullDemo,
   children,
 }) => {
@@ -46,7 +51,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       case 'transactions':
         return 'Transactions';
       case 'inspector':
-        return `Case Inspector / ${activeCase.caseId}`;
+        return activeCase ? `Case Inspector / ${activeCase.caseId}` : 'Case Inspector';
       case 'ingest':
         return 'Ingest Footage';
       case 'audit':
@@ -281,7 +286,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
               </svg>
               <span id="headerActiveCaseId" className="font-mono font-semibold text-slate-800">
-                {activeCase.caseId}
+                {activeCase ? activeCase.caseId : 'NO ACTIVE RUN'}
               </span>
               <span className="h-3.5 w-px bg-hairline"></span>
               <span
@@ -289,33 +294,38 @@ export const AppShell: React.FC<AppShellProps> = ({
                 className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-status-emerald"
               >
                 <span id="headerStatusDot" className="w-1.5 h-1.5 rounded-full bg-status-emerald"></span>
-                <span id="headerStatusText">{activeCase.status.toUpperCase()}</span>
+                <span id="headerStatusText">{activeCase ? activeCase.status.toUpperCase() : 'EMPTY'}</span>
               </span>
             </button>
 
-            {/* Save Case Button */}
+            {/* Save Evidence Button */}
             <button
               onClick={onSaveCase}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-hairline hover:bg-slate-50 text-slate-700 rounded flex items-center gap-1.5 transition-colors"
+              disabled={!DEMO_MODE && (!activeRunResult || isSavingEvidence)}
+              title={!DEMO_MODE && !activeRunResult ? 'Open a completed run first to save selected evidence frames' : 'Persist selected evidence frames'}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-hairline hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed text-slate-700 rounded flex items-center gap-1.5 transition-colors"
             >
               <svg className="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
                 <polyline points="17 21 17 13 7 13 7 21"></polyline>
                 <polyline points="7 3 7 8 15 8"></polyline>
               </svg>
-              <span className="hidden sm:inline">Save Case</span>
+              <span className="hidden sm:inline">
+                {DEMO_MODE ? 'Save Case' : isSavingEvidence ? 'Saving...' : 'Save Evidence'}
+              </span>
             </button>
 
-            {/* Run Full Demo Primary Button */}
-            <button
-              onClick={onRunFullDemo}
-              className="px-3.5 py-1.5 text-xs font-semibold bg-steel hover:bg-steel-hover text-white rounded flex items-center gap-1.5 transition-colors shadow-sm"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                <polygon points="5 3 19 12 5 21 5 3"></polygon>
-              </svg>
-              <span>Run Full Demo</span>
-            </button>
+            {DEMO_MODE && (
+              <button
+                onClick={onRunFullDemo}
+                className="px-3.5 py-1.5 text-xs font-semibold bg-steel hover:bg-steel-hover text-white rounded flex items-center gap-1.5 transition-colors shadow-sm"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                <span>Run Full Demo</span>
+              </button>
+            )}
           </div>
         </header>
 

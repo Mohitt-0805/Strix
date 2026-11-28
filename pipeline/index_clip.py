@@ -449,6 +449,7 @@ def main() -> int:
     parser.add_argument("--min-face-px", type=int, default=40)
     parser.add_argument("--atm-id", type=str, default=None)
     parser.add_argument("--out-dir", type=Path, default=Path("data/outputs"))
+    parser.add_argument("--max-seconds", type=float, default=600.0, help="Maximum seconds allowed per call")
     parser.add_argument("--allow-truncate", action="store_true", help="Truncate range to max_seconds with a warning instead of failing")
     args = parser.parse_args()
 
@@ -462,6 +463,7 @@ def main() -> int:
         min_face_px=args.min_face_px,
         atm_id=args.atm_id,
         out_dir=args.out_dir,
+        max_seconds=args.max_seconds,
         allow_truncate=args.allow_truncate,
     )
     print(f"Indexed {res.clip_id} [{res.start_sec}, {res.end_sec}]s | Tracks: {len(res.tracks)}")

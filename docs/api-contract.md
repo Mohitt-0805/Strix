@@ -128,6 +128,11 @@ Generated from `pipeline/contract.py` (`PipelineResult`, `Frame`, `FLAG_VOCAB`, 
 | `IndexTrack` | `faces`, `reason` | `list[IndexFace]`, `Optional[str]` | `[]`, `None` | Top `faces_per_track` faces, or reason when empty (`"No face found"`, `"Face under <N> px"`). |
 | `IndexFace` | `t`, `quality_score`, `reliability`, `match_ready`, `flags`, `face_box`, `crop_path`, `frame_path`, `embedding_path` | `float`, `float`, `Literal`, `bool`, `list[str]`, `list[float]`, `str`, `str`, `str` | required | Indexed face metadata and saved artifact paths. |
 
+Options on `index_clip()` / `python -m pipeline.index_clip`:
+- `faces_per_track` (`--faces-per-track`, default `3`): maximum ranked faces stored per track.
+- `min_face_px` (`--min-face-px`, default `40`): minimum face bounding-box width in pixels to include in the index.
+- `max_seconds` (`--max-seconds`, default `600.0`): maximum range length before raising `InvalidArgumentError` (or truncating when `allow_truncate=True` / `--allow-truncate`).
+
 ### `SearchResult` & `SearchMatch` (`pipeline/compare.py`)
 | Model | Field | Type | Default | Description |
 | --- | --- | --- | --- | --- |

@@ -1,14 +1,27 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { MockCase } from '@/lib/mockData';
 import { drawForensicFace } from '@/lib/forensicCanvas';
+import { ClipOut, RunStatusOut } from '@/types/forensic';
 
 interface TransactionsViewProps {
   cases: MockCase[];
   onOpenCase: (caseObj: MockCase) => void;
   onNavigate: (view: string) => void;
+  backendClips?: ClipOut[];
+  backendRunsByClip?: Record<string, RunStatusOut[]>;
+  onOpenSavedRun?: (clip: ClipOut, run: RunStatusOut) => void;
+  onResumeClipRun?: (clipId: string, runId: number) => void;
 }
 
-export const TransactionsView: React.FC<TransactionsViewProps> = ({ cases, onOpenCase, onNavigate }) => {
+export const TransactionsView: React.FC<TransactionsViewProps> = ({
+  cases,
+  onOpenCase,
+  onNavigate,
+  backendClips = [],
+  backendRunsByClip = {},
+  onOpenSavedRun,
+  onResumeClipRun,
+}) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [minIqa, setMinIqa] = useState(0);
   const [conditionFilter, setConditionFilter] = useState('all');
@@ -183,6 +196,82 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({ cases, onOpe
           </table>
         </div>
       </div>
+
+      {backendClips.length > 0 && (
+        <div className="bg-white border border-hairline rounded-md overflow-hidden">
+          <div className="px-4 py-2.5 bg-canvas border-b border-hairline flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-900">Saved Backend Clips &amp; Runs</span>
+            <span className="font-mono text-[11px] text-slate-500">{backendClips.length} clip(s)</span>
+          </div>
+          <div className="divide-y divide-hairline text-xs">
+            {backendClips.map((clip) => {
+              const runs = backendRunsByClip[clip.id] || [];
+              return (
+                <div key={clip.id} className="p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-mono">
+                      <span className="font-semibold text-slate-900">{clip.original_filename}</span>{' '}
+                      <span className="text-slate-500">({clip.id.slice(0, 8)}, {clip.duration_sec.toFixed(1)}s)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onResumeClipRun?.(clip.id, runs[0]?.run_id || 0)}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-steel text-steel rounded hover:bg-steel-tint"
+                    >
+                      Open in Ingest
+                    </button>
+                  </div>
+                  {runs.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {runs.map((run) => {
+                        const pct = run.progress !== null && run.progress !== undefined ? Math.round(run.progress * 100) : null;
+                        return (
+                          <div key={run.run_id} className="bg-canvas border border-hairline rounded p-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-mono font-semibold text-slate-800">
+                                Run #{run.run_id} &bull; {run.status}
+                                {run.served_from_demo_pack ? ' (Demo Pack)' : ''}
+                              </div>
+                              <div className="text-[11px] text-slate-500 truncate">
+                                {run.stage === 'waiting for models'
+                                  ? 'Models loading on server; job queued...'
+                                  : run.stage || '-'}
+                                {pct !== null ? ` (${pct}%)` : run.status === 'running' || run.status === 'queued' ? ' (indeterminate)' : ''}
+                              </div>
+                              {run.error_code && (
+                                <div className="text-[11px] text-red-700 font-mono truncate">[{run.error_code}] {run.error_message}</div>
+                              )}
+                            </div>
+                            {run.status === 'done' && run.result && onOpenSavedRun ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenSavedRun(clip, run)}
+                                className="px-2 py-1 text-[11px] font-semibold bg-status-emerald text-white rounded shrink-0"
+                              >
+                                Inspect
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onResumeClipRun?.(clip.id, run.run_id)}
+                                className="px-2 py-1 text-[11px] font-semibold bg-steel text-white rounded shrink-0"
+                              >
+                                {run.status === 'failed' ? 'Retry' : 'Track'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 font-mono">No runs saved yet for this clip.</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 };

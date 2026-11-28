@@ -10,6 +10,11 @@ data/*/*
 *.pb
 node_modules/
 .env
+data_live/
+data_baseline/
+*.db
+*.db-shm
+*.db-wal
 .idea/
 .vscode/
 docs/eval_report.md

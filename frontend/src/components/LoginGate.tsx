@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api } from '@/lib/api';
+import { api, DEMO_MODE, extractApiError } from '@/lib/api';
 import { User } from '@/types/forensic';
 
 interface LoginGateProps {
@@ -31,7 +31,8 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
       const res = await api.login(cleanEmail, cleanPwd);
       onLoginSuccess(res.user);
     } catch (err: any) {
-      setErrorText(err.response?.data?.detail || 'Authentication failed. Please verify credentials.');
+      const parsed = extractApiError(err);
+      setErrorText(`[${parsed.code}] ${parsed.detail}`);
     } finally {
       setIsLoading(false);
     }
@@ -206,33 +207,37 @@ export const LoginGate: React.FC<LoginGateProps> = ({ onLoginSuccess }) => {
             </button>
           </form>
 
-          {/* Quick Demo Access Divider */}
-          <div className="relative my-5">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-hairline"></div>
-            </div>
-            <div className="relative flex justify-center">
-              <span className="bg-white px-3 text-[11px] font-medium text-slate-400">Quick Demo Access</span>
-            </div>
-          </div>
+          {DEMO_MODE && (
+            <>
+              {/* Quick Demo Access Divider */}
+              <div className="relative my-5">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-hairline"></div>
+                </div>
+                <div className="relative flex justify-center">
+                  <span className="bg-white px-3 text-[11px] font-medium text-slate-400">Quick Demo Access</span>
+                </div>
+              </div>
 
-          {/* Two Equal-Width Demo Sign-In Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => handleQuickDemo('investigator')}
-              className="px-3 py-2.5 text-xs font-semibold text-slate-700 bg-canvas hover:bg-slate-100 border border-slate-300 hover:border-slate-400 rounded-md transition-colors text-center leading-snug"
-            >
-              Demo Sign In (Insp. R. Sharma)
-            </button>
-            <button
-              type="button"
-              onClick={() => handleQuickDemo('admin')}
-              className="px-3 py-2.5 text-xs font-semibold text-slate-700 bg-canvas hover:bg-slate-100 border border-slate-300 hover:border-slate-400 rounded-md transition-colors text-center leading-snug"
-            >
-              Admin Sign In
-            </button>
-          </div>
+              {/* Two Equal-Width Demo Sign-In Buttons */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemo('investigator')}
+                  className="px-3 py-2.5 text-xs font-semibold text-slate-700 bg-canvas hover:bg-slate-100 border border-slate-300 hover:border-slate-400 rounded-md transition-colors text-center leading-snug"
+                >
+                  Demo Sign In (Insp. R. Sharma)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemo('admin')}
+                  className="px-3 py-2.5 text-xs font-semibold text-slate-700 bg-canvas hover:bg-slate-100 border border-slate-300 hover:border-slate-400 rounded-md transition-colors text-center leading-snug"
+                >
+                  Admin Sign In
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Card Footer */}

@@ -6,13 +6,66 @@ import {
   AuditListResponse,
   AuditVerifyResponse,
   ClipOut,
+  ClipPatchRequest,
+  EnhanceRequest,
+  EnhanceResponse,
   FrameExtractRequest,
   FrameEnhanceRequest,
   FaceSearchMatch,
+  IndexAcceptedResponse,
+  IndexClipRequest,
+  IndexDetailOut,
+  IndexStatusOut,
+  ProcessClipRequest,
+  RunAcceptedResponse,
+  RunResultOut,
+  RunStatusOut,
+  SearchRequest,
+  SearchResponse,
+  SelectionResponse,
+  ZoneOut,
 } from '@/types/forensic';
-import { INITIAL_CASES, INITIAL_AUDIT_LOGS, MockCase, MockAuditEntry } from './mockData';
+import { INITIAL_CASES, INITIAL_AUDIT_LOGS } from './mockData';
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000';
+const API_BASE_URL = ((import.meta as any).env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+export const DEMO_MODE = (import.meta as any).env?.VITE_DEMO_MODE === 'true';
+
+export class ApiRequestError extends Error {
+  status: number;
+  code: string;
+  detail: string;
+
+  constructor(status: number, code: string, detail: string) {
+    super(`[${code}] ${detail}`);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+export function extractApiError(err: unknown): ApiRequestError {
+  if (err instanceof ApiRequestError) return err;
+  const axiosErr = err as AxiosError<any>;
+  const status = axiosErr?.response?.status ?? 0;
+  const data = axiosErr?.response?.data;
+  if (data && typeof data === 'object') {
+    const code = typeof data.code === 'string' ? data.code : `HTTP_${status || 'ERROR'}`;
+    let detail = 'Request failed.';
+    if (typeof data.detail === 'string') {
+      detail = data.detail;
+    } else if (Array.isArray(data.detail)) {
+      detail = data.detail
+        .map((d: any) => (typeof d?.msg === 'string' ? d.msg : JSON.stringify(d)))
+        .join('; ');
+    } else if (typeof data.message === 'string') {
+      detail = data.message;
+    }
+    return new ApiRequestError(status, code, detail);
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return new ApiRequestError(status, 'NETWORK_ERROR', msg);
+}
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -49,12 +102,27 @@ apiClient.interceptors.response.use(
    ========================================================================= */
 
 export const api = {
+  getMediaUrl(url: string | null | undefined): string | undefined {
+    if (!url) return undefined;
+    if (
+      url.startsWith('http://') ||
+      url.startsWith('https://') ||
+      url.startsWith('blob:') ||
+      url.startsWith('data:') ||
+      url.startsWith('/sample_')
+    ) {
+      return url;
+    }
+    return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+  },
+
   // Public Configuration & Health
   async getHealth() {
     try {
       const res = await apiClient.get('/health');
       return res.data;
-    } catch {
+    } catch (err: any) {
+      if (!DEMO_MODE) throw extractApiError(err);
       return { status: 'ok', db: 'ok', pipeline_mode: 'fake', ffmpeg: true, ffprobe: true };
     }
   },
@@ -63,7 +131,10 @@ export const api = {
     try {
       const res = await apiClient.get<PublicConfig>('/config/public');
       return res.data;
-    } catch {
+    } catch (err: any) {
+      if (!DEMO_MODE) {
+        throw extractApiError(err);
+      }
       return {
         pipeline_mode: 'fake',
         banner: 'FAKE PIPELINE, DEMO DATA',
@@ -95,7 +166,9 @@ export const api = {
       }
       return res.data;
     } catch (err: any) {
-      // In offline/demo environment or mock mode fallback:
+      if (!DEMO_MODE) {
+        throw extractApiError(err);
+      }
       const isAdmin = username.toLowerCase().includes('admin') || password.includes('admin');
       const mockUser: User = {
         id: isAdmin ? 1 : 2,
@@ -119,11 +192,15 @@ export const api = {
   async getMe(): Promise<User> {
     try {
       const res = await apiClient.get<User>('/auth/me');
+      localStorage.setItem('strix_user', JSON.stringify(res.data));
       return res.data;
-    } catch {
+    } catch (err: any) {
+      if (!DEMO_MODE) {
+        throw extractApiError(err);
+      }
       const stored = localStorage.getItem('strix_user');
       if (stored) return JSON.parse(stored);
-      throw new Error('Not authenticated');
+      throw extractApiError(err);
     }
   },
 
@@ -137,8 +214,10 @@ export const api = {
     try {
       const res = await apiClient.get<AuditListResponse>('/audit', { params });
       return res.data;
-    } catch {
-      // Return typed audit logs from initial dataset
+    } catch (err: any) {
+      if (!DEMO_MODE) {
+        throw extractApiError(err);
+      }
       const items = INITIAL_AUDIT_LOGS.map((a, idx) => ({
         id: idx + 1,
         ts_utc: a.timestamp,
@@ -166,7 +245,10 @@ export const api = {
     try {
       const res = await apiClient.get<AuditVerifyResponse>('/audit/verify');
       return res.data;
-    } catch {
+    } catch (err: any) {
+      if (!DEMO_MODE) {
+        throw extractApiError(err);
+      }
       return {
         ok: true,
         checked_count: INITIAL_AUDIT_LOGS.length,
@@ -180,7 +262,10 @@ export const api = {
     try {
       const res = await apiClient.get('/audit/export.csv', { responseType: 'text' });
       return res.data;
-    } catch {
+    } catch (err: any) {
+      if (!DEMO_MODE) {
+        throw extractApiError(err);
+      }
       let csv = 'timestamp,investigator,action,refId,details,hash\n';
       INITIAL_AUDIT_LOGS.forEach((a) => {
         csv += `"${a.timestamp}","${a.investigator}","${a.action}","${a.refId}","${a.details}","${a.hash}"\n`;
@@ -189,13 +274,38 @@ export const api = {
     }
   },
 
+  // Zones Management
+  async getZones(): Promise<ZoneOut[]> {
+    try {
+      const res = await apiClient.get<ZoneOut[]>('/zones');
+      return res.data;
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
+      return [];
+    }
+  },
+
   // Clips Management
   async listClips(): Promise<ClipOut[]> {
     try {
       const res = await apiClient.get<ClipOut[]>('/clips');
       return res.data;
-    } catch {
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
       return [];
+    }
+  },
+
+  async getClip(clipId: string): Promise<ClipOut> {
+    try {
+      const res = await apiClient.get<ClipOut>(`/clips/${clipId}`);
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
     }
   },
 
@@ -205,39 +315,184 @@ export const api = {
   ): Promise<ClipOut> {
     try {
       const res = await apiClient.post<ClipOut>('/clips', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        headers: { 'Content-Type': undefined },
         onUploadProgress,
       });
       return res.data;
-    } catch {
-      // Mock successful clip upload
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
+      let parsedPoly: [number, number][] | null = null;
+      const rawPoly = formData.get('zone_polygon_norm');
+      if (typeof rawPoly === 'string' && rawPoly.trim()) {
+        try {
+          parsedPoly = JSON.parse(rawPoly);
+        } catch {
+          throw new ApiRequestError(422, 'ZONE_INVALID', 'zone_polygon_norm must be valid JSON.');
+        }
+      }
+      const rawStart = formData.get('clip_start_time');
       return {
         id: `clip_${Date.now()}`,
-        original_filename: (formData.get('file') as File)?.name || 'atm_cctv_vestibule.mp4',
-        stored_path: 'uploads/demo/atm_cctv_vestibule.mp4',
+        original_filename: (formData.get('file') as File)?.name || 'sample_synthetic.mp4',
+        stored_path: 'uploads/demo/sample_synthetic.mp4',
         sha256: '8f4a2c91d7e0b34f56a12c89e4b7d103a2c4f8e9102b3d4a5c6e7f8091a2b3c4',
-        size_bytes: 4829104,
-        duration_sec: 42.5,
-        fps: 25.0,
-        width: 1280,
-        height: 720,
+        size_bytes: (formData.get('file') as File)?.size || 17000,
+        duration_sec: 4.0,
+        fps: 10.0,
+        width: 320,
+        height: 240,
         codec: 'h264',
         container: 'mov,mp4,m4a,3gp,3g2,mj2',
         rotation: 0,
-        clip_start_time: new Date().toISOString(),
-        clip_start_source: 'user',
-        atm_id: (formData.get('atm_id') as string) || 'ATM-JPR-014',
-        zone_polygon_norm: [
-          [0.45, 0.35],
-          [0.95, 0.35],
-          [0.95, 0.95],
-          [0.45, 0.95],
-        ],
-        notes: (formData.get('notes') as string) || 'Footage ingested for transaction investigation',
+        clip_start_time: typeof rawStart === 'string' && rawStart.trim() ? rawStart.trim() : '2026-11-26T21:14:10',
+        clip_start_source: typeof rawStart === 'string' && rawStart.trim() ? 'user' : 'ffprobe_converted',
+        atm_id: ((formData.get('atm_id') as string) || '').trim() || null,
+        zone_polygon_norm: parsedPoly,
+        notes: ((formData.get('notes') as string) || '').trim() || null,
         uploaded_by: 1,
         created_at: new Date().toISOString(),
-        video_url: '/files?p=demo.mp4',
+        video_url: '/sample_synthetic.mp4',
       };
+    }
+  },
+
+  async patchClip(clipId: string, req: ClipPatchRequest): Promise<ClipOut> {
+    try {
+      const res = await apiClient.patch<ClipOut>(`/clips/${clipId}`, req);
+      return res.data;
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
+      throw new ApiRequestError(0, 'BACKEND_UNREACHABLE', 'Backend unavailable to update clip metadata.');
+    }
+  },
+
+  async processClip(clipId: string, req: ProcessClipRequest): Promise<RunAcceptedResponse> {
+    try {
+      const res = await apiClient.post<RunAcceptedResponse>(`/clips/${clipId}/process`, req);
+      return res.data;
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
+      throw new ApiRequestError(0, 'BACKEND_UNREACHABLE', 'Backend unavailable to start processing run.');
+    }
+  },
+
+  async getRunStatus(runId: number): Promise<RunStatusOut> {
+    try {
+      const res = await apiClient.get<RunStatusOut>(`/runs/${runId}`);
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
+    }
+  },
+
+  async getRunResult(runId: number): Promise<RunResultOut> {
+    try {
+      const res = await apiClient.get<RunResultOut>(`/runs/${runId}/result`);
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
+    }
+  },
+
+  async saveRunSelection(runId: number, frameIds: (string | number)[]): Promise<SelectionResponse> {
+    try {
+      const res = await apiClient.post<SelectionResponse>(`/runs/${runId}/selection`, {
+        frame_ids: frameIds,
+      });
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
+    }
+  },
+
+  async enhanceRunFrame(runId: number, frameId: string | number, req: EnhanceRequest): Promise<EnhanceResponse> {
+    try {
+      const res = await apiClient.post<EnhanceResponse>(`/runs/${runId}/frames/${frameId}/enhance`, req);
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
+    }
+  },
+
+  async searchRunFrame(req: SearchRequest): Promise<SearchResponse> {
+    try {
+      const res = await apiClient.post<SearchResponse>('/search', req);
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
+    }
+  },
+
+  async downloadRunEvidencePdf(runId: number, searchId?: number | null): Promise<Blob> {
+    try {
+      const res = await apiClient.get(`/runs/${runId}/evidence.pdf`, {
+        params: searchId ? { search_id: searchId } : undefined,
+        responseType: 'blob',
+      });
+      return res.data;
+    } catch (err: any) {
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          throw new ApiRequestError(
+            err.response.status,
+            parsed.code || `HTTP_${err.response.status}`,
+            parsed.detail || 'PDF export failed.'
+          );
+        } catch (inner) {
+          if (inner instanceof ApiRequestError) throw inner;
+        }
+      }
+      throw extractApiError(err);
+    }
+  },
+
+  async listClipRuns(clipId: string): Promise<RunStatusOut[]> {
+    try {
+      const res = await apiClient.get<RunStatusOut[]>(`/clips/${clipId}/runs`);
+      return res.data;
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
+      return [];
+    }
+  },
+
+  async listClipIndexes(clipId: string): Promise<IndexStatusOut[]> {
+    try {
+      const res = await apiClient.get<IndexStatusOut[]>(`/clips/${clipId}/indexes`);
+      return res.data;
+    } catch (err: any) {
+      if (err?.response) {
+        throw extractApiError(err);
+      }
+      return [];
+    }
+  },
+
+  async getIndex(indexId: number): Promise<IndexDetailOut> {
+    try {
+      const res = await apiClient.get<IndexDetailOut>(`/indexes/${indexId}`);
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
+    }
+  },
+
+  async indexClip(clipId: string, payload?: IndexClipRequest): Promise<IndexAcceptedResponse> {
+    try {
+      const res = await apiClient.post<IndexAcceptedResponse>(`/clips/${clipId}/index`, payload ?? {});
+      return res.data;
+    } catch (err: any) {
+      throw extractApiError(err);
     }
   },
 

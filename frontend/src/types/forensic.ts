@@ -53,8 +53,11 @@ export interface Frame {
   match_ready?: boolean | null;
   rank_reason?: string | null;
   crop_path?: string | null;
-  image_url?: string;
-  crop_url?: string;
+  face_box?: number[] | null;
+  flag_scores?: Record<string, number> | null;
+  selected?: boolean;
+  image_url?: string | null;
+  crop_url?: string | null;
 }
 
 export interface PipelineResult {
@@ -64,8 +67,15 @@ export interface PipelineResult {
   best_frames: Frame[];
   link_confidence?: string | null;
   link_reason?: string | null;
+  link_low_margin?: boolean | null;
   selection_reason?: string | null;
   timings_ms?: Record<string, number> | null;
+  served_from_demo_pack?: boolean | null;
+  requested_sample_fps?: number | null;
+  effective_sample_fps?: number | null;
+  warnings?: string[];
+  coverage_start_sec?: number | null;
+  coverage_end_sec?: number | null;
 }
 
 export interface AuditEntry {
@@ -188,4 +198,227 @@ export interface FaceSearchMatch {
   location?: string;
   atm_id?: string;
   flag_warning?: string;
+}
+
+export interface ZoneOut {
+  id: string;
+  note: string;
+  polygon: [number, number][];
+}
+
+export interface ClipPatchRequest {
+  clip_start_time?: string | null;
+  atm_id?: string | null;
+  zone_polygon_norm?: [number, number][] | null;
+  notes?: string | null;
+}
+
+export interface ProcessClipRequest {
+  transaction_time: string;
+  window_sec: number;
+  sample_fps: number;
+  tracker: 'iou' | 'bytetrack';
+  atm_id?: string | null;
+}
+
+export interface RunAcceptedResponse {
+  run_id: number;
+  status: 'queued' | 'running' | 'done' | 'failed';
+}
+
+export interface RunResultOut {
+  run_id: number;
+  clip_id: string;
+  pipeline_mode: 'fake' | 'real';
+  served_from_demo_pack: boolean;
+  banner: string | null;
+  notice: string;
+  video_url: string;
+  transaction_time: string;
+  person_track_id: number | null;
+  best_frames: Frame[];
+  link_confidence?: string | null;
+  link_reason?: string | null;
+  link_low_margin?: boolean;
+  selection_reason?: string | null;
+  show_selection_reason?: boolean;
+  timings_ms?: Record<string, number> | null;
+  requested_sample_fps?: number | null;
+  effective_sample_fps?: number | null;
+  warnings?: string[];
+  coverage_start_sec?: number | null;
+  coverage_end_sec?: number | null;
+}
+
+export interface RunStatusOut {
+  run_id: number;
+  clip_id: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  stage: string | null;
+  /** 0.0-1.0 fraction or null when indeterminate; convert to % only at display time. */
+  progress: number | null;
+  progress_message: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  error_advice: string | null;
+  transaction_time: string;
+  tx_offset_sec: number;
+  window_sec: number;
+  sample_fps: number;
+  tracker: string;
+  atm_id: string | null;
+  pipeline_mode: 'fake' | 'real';
+  served_from_demo_pack: boolean;
+  link_low_margin: boolean;
+  created_by?: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  result: RunResultOut | null;
+}
+
+export interface IndexClipRequest {
+  start_sec?: number;
+  end_sec?: number | null;
+  sample_fps?: number;
+  tracker?: 'iou' | 'bytetrack';
+  faces_per_track?: number;
+  atm_id?: string | null;
+}
+
+export interface IndexAcceptedResponse {
+  index_id: number;
+  status: 'queued' | 'running' | 'done' | 'failed';
+}
+
+export interface IndexFaceOut {
+  id: number;
+  track_id: number;
+  t: number;
+  quality_score: number;
+  reliability: 'High' | 'Medium' | 'Low';
+  match_ready: boolean;
+  flags: string[];
+  flag_scores?: Record<string, number> | null;
+  face_box?: number[] | null;
+  short_track: boolean;
+  crop_url: string | null;
+  frame_url: string | null;
+}
+
+export interface IndexTrackOut {
+  track_id: number;
+  first_t: number;
+  last_t: number;
+  n_observations: number;
+  short_track: boolean;
+  confidence_note?: string | null;
+  dwell_sec_in_zone?: number | null;
+  reason?: string | null;
+  face_count: number;
+  faces: IndexFaceOut[];
+}
+
+export interface IndexStatusOut {
+  index_id: number;
+  clip_id: string;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  stage: string | null;
+  /** 0.0-1.0 fraction or null when indeterminate. */
+  progress: number | null;
+  progress_message: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  error_advice: string | null;
+  start_sec: number;
+  end_sec: number;
+  sample_fps: number;
+  tracker: string;
+  faces_per_track: number;
+  atm_id: string | null;
+  total_embeddings: number | null;
+  timings_ms: Record<string, number> | null;
+  pipeline_mode: 'fake' | 'real';
+  served_from_demo_pack: boolean;
+  requested_sample_fps?: number | null;
+  effective_sample_fps?: number | null;
+  warnings?: string[] | null;
+  coverage_start_sec?: number | null;
+  coverage_end_sec?: number | null;
+  created_by: number;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface IndexDetailOut extends IndexStatusOut {
+  tracks: IndexTrackOut[];
+}
+
+export interface SearchMatchOut {
+  source: 'run' | 'index';
+  track_id: number | null;
+  short_track: boolean;
+  clip_id: string;
+  filename: string;
+  run_id: number | null;
+  index_id: number | null;
+  frame_id: string | null;
+  t: number | null;
+  timestamp_sec: number;
+  score: number;
+  reliability: 'High' | 'Medium' | 'Low';
+  flags: string[];
+  flag_scores?: Record<string, number> | null;
+  crop_url: string | null;
+  frame_url: string | null;
+}
+
+export interface SearchResponse {
+  search_id: number;
+  run_id: number;
+  frame_id: string;
+  top_k: number;
+  matches: SearchMatchOut[];
+  notice: string;
+  score_note: string;
+  scope: string;
+  created_at: string;
+}
+
+export interface SearchRequest {
+  run_id: number;
+  frame_id: string | number;
+  top_k?: number;
+  best_per_clip?: boolean;
+  include_short_tracks?: boolean;
+}
+
+export interface SelectionRequest {
+  frame_ids: (string | number)[];
+}
+
+export interface SelectionResponse {
+  run_id: number;
+  selected_frame_ids: string[];
+}
+
+export interface EnhanceRequest {
+  crop_box: [number, number, number, number];
+  scale: 2 | 4;
+  method: 'lanczos';
+}
+
+export interface EnhanceResponse {
+  run_id: number;
+  frame_id: string;
+  original_url: string;
+  enhanced_url: string;
+  method: string;
+  scale: number;
+  model_version: string;
+  crop_box: number[];
+  face_box?: number[] | null;
+  search_embedding_source: string;
+  cached: boolean;
 }

@@ -8,3 +8,4 @@ scipy==1.17.1
 supervision==0.25.1
 torch==2.6.0+cu124
 torchvision==0.21.0+cu124
+open_clip_torch==4.2.2

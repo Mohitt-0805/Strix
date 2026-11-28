@@ -1,6 +1,7 @@
 """Phase 3 acceptance tests: storage, probe, upload, clips, signed URLs, Range."""
 
 import hashlib
+import json
 import shutil
 import subprocess
 import time
@@ -272,3 +273,86 @@ def test_upload_probe_creation_time_patch_signed_urls_and_range(
         )
         assert resp.status_code == 403
         assert resp.json()["code"] == "INVALID_PATH"
+
+
+def test_upload_clip_zone_polygon_norm_persisted_and_validated(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /clips accepts optional zone_polygon_norm, validates 422 ZONE_INVALID, and saves before auto-index."""
+    import backend.app.routes.clips as clips_route
+
+    clip_src = _make_sample_clip(
+        tmp_path / "zone_clip.mp4",
+        duration=4,
+        creation_time_utc="2026-11-26T10:00:00Z",
+    )
+    raw_bytes = clip_src.read_bytes()
+    poly = [[0.15, 0.25], [0.85, 0.25], [0.85, 0.95], [0.15, 0.95]]
+
+    # (a) Persist zone_polygon_norm BEFORE enqueue_clip_index is invoked.
+    auto_settings = Settings(
+        _env_file=None,
+        USE_FAKE_PIPELINE=True,
+        DATA_DIR=tmp_path / "data_zone",
+        JWT_SECRET=TEST_JWT_SECRET,
+        AUTO_INDEX_ON_UPLOAD=True,
+    )
+    seen_polygons_in_index: list[object] = []
+    real_enqueue = clips_route.enqueue_clip_index
+
+    def _spy_enqueue(*, db, clip, user_id, settings, job_manager, **kwargs):
+        seen_polygons_in_index.append(clip.zone_polygon_norm)
+        return real_enqueue(
+            db=db,
+            clip=clip,
+            user_id=user_id,
+            settings=settings,
+            job_manager=job_manager,
+            **kwargs,
+        )
+
+    monkeypatch.setattr(clips_route, "enqueue_clip_index", _spy_enqueue)
+
+    with TestClient(create_app(auto_settings)) as auto_client:
+        _, token = _create_user_and_token(auto_client, username="zone_user")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        ok_resp = auto_client.post(
+            "/clips",
+            headers=headers,
+            data={"atm_id": "CUSTOM-CAM-1", "zone_polygon_norm": json.dumps(poly)},
+            files={"file": ("zone_clip.mp4", raw_bytes, "video/mp4")},
+        )
+        assert ok_resp.status_code == 201, ok_resp.text
+        assert ok_resp.json()["zone_polygon_norm"] == poly
+        assert seen_polygons_in_index == [poly]
+
+        # (b) Malformed JSON or invalid polygon returns 422 ZONE_INVALID.
+        bad_json = auto_client.post(
+            "/clips",
+            headers=headers,
+            data={"zone_polygon_norm": "[[0.1, 0.2"},
+            files={"file": ("zone_clip.mp4", raw_bytes, "video/mp4")},
+        )
+        assert bad_json.status_code == 422
+        assert bad_json.json()["code"] == "ZONE_INVALID"
+
+        out_of_range = auto_client.post(
+            "/clips",
+            headers=headers,
+            data={"zone_polygon_norm": json.dumps([[0.1, 0.1], [1.5, 0.2], [0.5, 0.8]])},
+            files={"file": ("zone_clip.mp4", raw_bytes, "video/mp4")},
+        )
+        assert out_of_range.status_code == 422
+        assert out_of_range.json()["code"] == "ZONE_INVALID"
+
+        # (c) Omitting zone_polygon_norm remains backward-compatible (returns null).
+        no_poly = auto_client.post(
+            "/clips",
+            headers=headers,
+            data={"atm_id": "atm_40"},
+            files={"file": ("zone_clip2.mp4", raw_bytes, "video/mp4")},
+        )
+        assert no_poly.status_code == 201, no_poly.text
+        assert no_poly.json()["zone_polygon_norm"] is None
